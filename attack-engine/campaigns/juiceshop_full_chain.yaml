@@ -1,0 +1,19 @@
+# campaigns/juiceshop_full_chain.yaml
+#
+# Ordered attack chain against OWASP Juice Shop.
+# main.py reads this file and dynamically imports each technique.
+# Add new techniques by appending entries here — no other code changes needed.
+
+campaign_name: "juiceshop_full_chain"
+target_url_env: "TARGET_URL"
+
+techniques:
+  - module: techniques.t1110_brute_force
+    class: BruteForceLogin
+    continue_on_failure: true   # chain continues even if brute force fails
+
+  - module: techniques.t1190_sqli_exploit
+    class: SQLiLoginBypass
+    continue_on_failure: false  # no auth token = rest of chain can't proceed
+
+
