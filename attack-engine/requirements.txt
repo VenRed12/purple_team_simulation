@@ -1,0 +1,7 @@
+requests
+psycopg2-binary
+PyYAML
+fastapi
+uvicorn[standard]
+# test
+pytest
