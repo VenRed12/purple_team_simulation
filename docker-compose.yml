@@ -1,0 +1,98 @@
+version: "3.8"
+
+# Reads from .env (copy .env.example → .env and fill in values).
+# All services sit on `attacknet` (internal: true = no internet egress).
+# Postgres and Juice Shop have healthchecks so dependent services wait
+# until the underlying service is actually ready, not just started.
+
+services:
+  juice-shop:
+    image: bkimminich/juice-shop:latest
+    container_name: juice-shop-target
+    networks:
+      - attacknet
+    ports:
+      - "127.0.0.1:3000:3000"
+    healthcheck:
+      test: ["CMD", "node", "-e",
+        "require('http').get('http://localhost:3000',r=>r.statusCode===200?process.exit(0):process.exit(1)).on('error',()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+
+  postgres:
+    image: postgres:16
+    container_name: attacksim-db
+    environment:
+      POSTGRES_USER:     ${POSTGRES_USER:-attacksim}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB:       ${POSTGRES_DB:-attacksim}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./db_init:/docker-entrypoint-initdb.d
+    networks:
+      - attacknet
+    ports:
+      - "127.0.0.1:5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-attacksim} -d ${POSTGRES_DB:-attacksim}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  attack-engine:
+    build: ./attack-engine
+    container_name: attack-engine
+    depends_on:
+      juice-shop:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    environment:
+      TARGET_URL:    ${TARGET_URL:-http://juice-shop:3000}
+      DATABASE_URL:  ${DATABASE_URL:-postgresql://attacksim:change_me_before_running@postgres:5432/attacksim}
+    networks:
+      - attacknet
+
+  backend:
+    build: ./backend
+    container_name: attacksim-backend
+    depends_on:
+      postgres:
+        condition: service_healthy
+      attack-engine:
+        condition: service_started
+    environment:
+      DATABASE_URL:       ${DATABASE_URL:-postgresql://attacksim:change_me_before_running@postgres:5432/attacksim}
+      ATTACK_ENGINE_URL:  ${ATTACK_ENGINE_URL:-http://attack-engine:8001}
+    networks:
+      - attacknet
+    ports:
+      - "127.0.0.1:8000:8000"
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8000/api/health')\""]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  dashboard:
+    build: ./dashboard
+    container_name: attacksim-dashboard
+    depends_on:
+      backend:
+        condition: service_healthy
+    networks:
+      - attacknet
+    ports:
+      - "127.0.0.1:5173:80"
+
+networks:
+  attacknet:
+    driver: bridge
+    internal: true
+
+volumes:
+  pgdata:
