@@ -1,0 +1,139 @@
+name: CI
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main]
+
+# Cancel in-progress runs for the same branch on new pushes
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # ── 1. Dashboard typecheck ─────────────────────────────────────────────────
+  typecheck-dashboard:
+    name: Dashboard — TypeScript
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+          cache-dependency-path: dashboard/package-lock.json
+
+      - name: Install dependencies
+        working-directory: dashboard
+        run: npm ci
+
+      - name: Type-check
+        working-directory: dashboard
+        run: npm run typecheck
+
+  # ── 2. Attack engine unit tests (no external services needed) ──────────────
+  test-engine:
+    name: Attack Engine — Unit Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: attack-engine/requirements.txt
+
+      - name: Install dependencies
+        run: pip install -r attack-engine/requirements.txt
+
+      - name: Run tests
+        working-directory: attack-engine
+        run: pytest tests/ -v --tb=short
+
+  # ── 3. Backend API tests (mocked DB — no Postgres service needed) ──────────
+  test-backend:
+    name: Backend — API Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Install dependencies
+        run: pip install -r backend/requirements.txt
+
+      - name: Run tests
+        working-directory: backend
+        run: pytest tests/ -v --tb=short
+        env:
+          # Points at nothing real — the tests mock the DB layer entirely
+          DATABASE_URL: "postgresql://attacksim:test@localhost:5432/attacksim"
+          ATTACK_ENGINE_URL: "http://localhost:8001"
+
+  # ── 4. Docker image builds ─────────────────────────────────────────────────
+  # Runs only after all tests pass. Verifies every Dockerfile compiles
+  # without pushing images (no registry credentials needed for this stage).
+  build-images:
+    name: Docker — Build Images
+    runs-on: ubuntu-latest
+    needs: [typecheck-dashboard, test-engine, test-backend]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      # Build each image independently so a failure pinpoints the service
+      - name: Build attack-engine image
+        run: docker build -t attack-engine:ci ./attack-engine
+
+      - name: Build backend image
+        run: docker build -t attacksim-backend:ci ./backend
+
+      - name: Build dashboard image
+        run: docker build -t attacksim-dashboard:ci ./dashboard
+
+  # ── 5. (Optional) Push to GitHub Container Registry ───────────────────────
+  # Uncomment this job once you want images published on merges to main.
+  # Requires GHCR write access — no extra secrets needed, uses GITHUB_TOKEN.
+  #
+  # push-images:
+  #   name: Push to GHCR
+  #   runs-on: ubuntu-latest
+  #   needs: build-images
+  #   if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+  #   permissions:
+  #     contents: read
+  #     packages: write
+  #   steps:
+  #     - uses: actions/checkout@v4
+  #     - uses: docker/setup-buildx-action@v3
+  #     - uses: docker/login-action@v3
+  #       with:
+  #         registry: ghcr.io
+  #         username: ${{ github.actor }}
+  #         password: ${{ secrets.GITHUB_TOKEN }}
+  #     - name: Push backend
+  #       uses: docker/build-push-action@v5
+  #       with:
+  #         context: ./backend
+  #         push: true
+  #         tags: ghcr.io/${{ github.repository }}/backend:latest
+  #     - name: Push attack-engine
+  #       uses: docker/build-push-action@v5
+  #       with:
+  #         context: ./attack-engine
+  #         push: true
+  #         tags: ghcr.io/${{ github.repository }}/attack-engine:latest
+  #     - name: Push dashboard
+  #       uses: docker/build-push-action@v5
+  #       with:
+  #         context: ./dashboard
+  #         push: true
+  #         tags: ghcr.io/${{ github.repository }}/dashboard:latest
