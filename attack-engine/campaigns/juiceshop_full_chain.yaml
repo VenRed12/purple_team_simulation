@@ -16,4 +16,6 @@ techniques:
     class: SQLiLoginBypass
     continue_on_failure: false  # no auth token = rest of chain can't proceed
 
-
+  - module: techniques.t1213_idor_basket
+      class: IDORBasketAccess
+      continue_on_failure: true

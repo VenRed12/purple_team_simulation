@@ -109,3 +109,47 @@ class TestSQLiLoginBypass:
 
 
 
+
+class TestIDORBasketAccess:
+    def test_success_when_foreign_basket_returned(self):
+        session = mock_session(200, {"data": {"id": 1, "Products": []}})
+        ctx = {}
+        result = IDORBasketAccess().run(session, "http://target", ctx)
+
+        assert result.success is True
+        assert result.attempts_count >= 1
+        assert "ownership check" in result.response_signal.lower()
+
+    def test_failure_when_all_403(self):
+        session = mock_session(403, {})
+        result = IDORBasketAccess().run(session, "http://target", {})
+
+        assert result.success is False
+
+    def test_skips_own_basket(self):
+        """When context has own_basket_id=1, basket 1 should be skipped."""
+        calls = []
+
+        session = MagicMock()
+        session.timer.return_value = 0.0
+        session.elapsed_ms.return_value = 10
+
+        def get_side_effect(path):
+            calls.append(path)
+            resp = MagicMock()
+            # Return 403 for everything to keep test simple
+            resp.status_code = 403
+            resp.json.return_value = {}
+            return resp
+
+        session.get.side_effect = get_side_effect
+        IDORBasketAccess().run(session, "http://target", {"own_basket_id": 1})
+
+        probed_ids = [int(c.split("/")[-1]) for c in calls]
+        assert 1 not in probed_ids
+
+    def test_technique_metadata(self):
+        t = IDORBasketAccess()
+        assert t.technique_id == "T1213"
+        assert t.tactic == "Collection"
+
